@@ -449,7 +449,8 @@ function computeMacChartDomain(vals, cap) {
 }
 function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3) {
   const arr = Array.isArray(listings) ? listings : [];
-  const ids = sanitizeSavedIds(savedIds, max);
+  const limit = Number.isInteger(max) && max > 0 ? max : 3;
+  const ids = sanitizeSavedIds(savedIds, 20);
   const idx = new Map();
   for (const l of arr) {
     if (l && typeof l.id === 'string' && l.id && !idx.has(l.id)) idx.set(l.id, l);
@@ -479,6 +480,7 @@ function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3) {
       last: l.last || l.first || '',
       url: safeHttpUrl(l.url),
     });
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -689,6 +691,9 @@ function toggleSave(id) {
 function buildToolsHtml(kind, count) {
   const sortKey = kind === 'deal' ? S.dealSort : S.searchSort;
   const sortId = kind === 'deal' ? 'dealSort' : 'searchSort';
+  const liveCount = buildCompareItems(S.data?.listings || [], S.saved, targetsByCode(), S.customCaps, 20).length;
+  const extra = liveCount > MAX_COMPARE ? ` · +${liveCount - MAX_COMPARE}` : '';
+  const staleNote = S.saved.length > liveCount ? ` · ${S.saved.length - liveCount} hết` : '';
   return `<div class="grp">
     <select class="sel" id="${sortId}" aria-label="Sắp xếp">
       <option value="discount"${sortKey === 'discount' ? ' selected' : ''}>Dưới trần sâu nhất</option>
@@ -697,7 +702,7 @@ function buildToolsHtml(kind, count) {
     </select>
   </div>
   <div class="grp">
-    <button type="button" class="btn sm" data-open-cmp>★ So sánh (${Math.min(S.saved.length, MAX_COMPARE)}/${MAX_COMPARE}${S.saved.length > MAX_COMPARE ? ` · +${S.saved.length - MAX_COMPARE}` : ''})</button>
+    <button type="button" class="btn sm" data-open-cmp>★ So sánh (${Math.min(liveCount, MAX_COMPARE)}/${MAX_COMPARE}${extra}${staleNote})</button>
     <button type="button" class="btn sm" data-csv="${kind}"${count ? '' : ' disabled'}>Xuất CSV</button>
   </div>`;
 }
@@ -777,7 +782,7 @@ function renderSearch(acts = active(), byCode = targetsByCode()) {
     $('#searchList').innerHTML = '<div class="empty">Gõ dòng máy, RAM, nguồn bán… (có dấu hoặc không dấu) để tìm trong mọi tin đang có.</div>';
     return;
   }
-  const hit = filterAndSortListings(acts, { q: S.q, source: S.source, sort: S.searchSort, byCode, customCaps: S.customCaps });
+  const hit = filterAndSortListings(acts, { q: S.q, sort: S.searchSort, byCode, customCaps: S.customCaps });
   S.lastSearch = hit;
   const sortLabel = S.searchSort === 'discount' ? 'dưới trần sâu nhất' : S.searchSort === 'newest' ? 'mới thấy nhất' : 'giá thấp → cao';
   $('#searchTools').innerHTML = buildToolsHtml('search', hit.length);
@@ -839,6 +844,7 @@ function openCompare() {
   const byCode = targetsByCode();
   const items = buildCompareItems(S.data?.listings || [], S.saved, byCode, S.customCaps, MAX_COMPARE);
   S.dlgCode = '';
+  const clearRow = S.saved.length > 0 ? `<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn sm" data-cmp-clear>Xoá tất cả ghim (${S.saved.length})</button></div>` : '';
   const body = items.length ? `<div class="cmp-wrap"><table class="cmp-tbl">
     <tr><th>Máy</th>${items.map(it => `<td><b>${esc(it.code)}</b><div class="sub">${esc(it.source)}</div><button type="button" class="cmp-rm" data-cmp-rm="${esc(it.id)}">Bỏ ghim</button></td>`).join('')}</tr>
     <tr><th>Giá</th>${items.map(it => `<td class="num"><b>${vnd(it.price)}</b></td>`).join('')}</tr>
@@ -850,9 +856,10 @@ function openCompare() {
     <tr><th>Cảnh báo</th>${items.map(it => `<td>${it.flag ? `<span class="pill warn">${esc(it.flag)}</span>` : '–'}</td>`).join('')}</tr>
     <tr><th>Gần nhất</th>${items.map(it => `<td>${esc(dmy(it.last) || '–')}</td>`).join('')}</tr>
     <tr><th>Liên kết</th>${items.map(it => `<td>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Mở tin ›</a>` : '–'}</td>`).join('')}</tr>
-  </table></div>
-  <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn sm" data-cmp-clear>Xoá tất cả ghim</button></div>`
-  : '<div class="empty" style="margin-top:12px">Chưa ghim tin nào. Bấm biểu tượng ☆ ở cạnh tin trong tab Deal hoặc Tìm kiếm để ghim tối đa 3 máy so sánh.</div>';
+  </table></div>${clearRow}`
+  : (S.saved.length > 0
+    ? `<div class="empty" style="margin-top:12px">Cả ${S.saved.length} tin đã ghim hiện không còn trong dữ liệu mới nhất. Bấm nút bên dưới để dọn sạch danh sách ghim.</div>${clearRow}`
+    : '<div class="empty" style="margin-top:12px">Chưa ghim tin nào. Bấm biểu tượng ☆ ở cạnh tin trong tab Deal hoặc Tìm kiếm để ghim tối đa 3 máy so sánh.</div>');
   $('#dlgBody').innerHTML = `<div class="dlg-h"><h2 id="dlgTitle">So sánh tin đã ghim (${items.length}/${MAX_COMPARE})</h2><button type="button" class="close" data-close aria-label="Đóng">✕</button></div>${body}`;
   show();
 }
@@ -914,7 +921,18 @@ dlg.addEventListener('keydown', e => {
 });
 dlg.addEventListener('click', e => {
   const bm = e.target.closest('[data-bm]');
-  if (bm) { toggleSave(bm.dataset.bm); if (S.dlgCode) openCfg(S.dlgCode); return; }
+  if (bm) {
+    const id = bm.dataset.bm;
+    toggleSave(id);
+    const savedNow = S.saved.includes(id);
+    dlg.querySelectorAll('[data-bm]').forEach(btn => {
+      if (btn.dataset.bm !== id) return;
+      btn.setAttribute('aria-pressed', savedNow ? 'true' : 'false');
+      btn.setAttribute('aria-label', savedNow ? 'Bỏ ghim tin' : 'Ghim tin để so sánh');
+      btn.textContent = savedNow ? '★' : '☆';
+    });
+    return;
+  }
   if (e.target.closest('[data-cap-save]')) { saveCustomCapFromDialog(); return; }
   if (e.target.closest('[data-cap-reset]') && S.dlgCode) {
     delete S.customCaps[S.dlgCode];

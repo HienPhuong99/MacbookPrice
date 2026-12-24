@@ -162,6 +162,18 @@ assert.equal(cmp[0].pct, 10);
 assert.equal(cmp[2].cap, null);
 assert.equal(cmp[2].diff, null);
 assert.equal(buildCompareItems(sampleListings, ['1', '2', '3'], sampleByCode, null, 2).length, 2);
+// Tin đã ghim nhưng biến mất không được làm kẹt slot so sánh
+assert.deepEqual(
+  Array.from(buildCompareItems(sampleListings, ['gone1', 'gone2', 'gone3', '1', '2'], sampleByCode, null, 3).map(x => x.id)),
+  ['1', '2']
+);
+// Static regression guards cho 3 lỗi review PR #1
+const renderSearchBlock = html.slice(html.indexOf('function renderSearch('), html.indexOf('// Biểu đồ lịch sử giá'));
+assert.ok(!/source\s*:\s*S\.source/.test(renderSearchBlock), 'Tab Tìm kiếm không được âm thầm lọc theo S.source của tab Deal');
+const openCompareBlock = html.slice(html.indexOf('function openCompare('), html.indexOf('function openSettings('));
+assert.ok(openCompareBlock.includes('S.saved.length > 0') && openCompareBlock.includes('data-cmp-clear'), 'openCompare phải luôn hiện nút xoá khi S.saved.length > 0');
+const dlgBmBlock = html.slice(html.indexOf("const bm = e.target.closest('[data-bm]');"), html.indexOf("if (e.target.closest('[data-cap-save]'))"));
+assert.ok(!dlgBmBlock.includes('openCfg('), 'Bấm ghim trong dialog không được dựng lại toàn bộ dialog (giữ scrollTop & #capInput)');
 
 // Test listingsToCsv (BOM, CRLF, RFC 4180, formula injection, giữ số âm)
 const csv = listingsToCsv([
