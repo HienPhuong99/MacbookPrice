@@ -169,7 +169,35 @@ dialog.closing::backdrop{opacity:0;transition:opacity .2s}
 .chart .ar{fill:url(#fade);opacity:.5}
 .chart .cap{stroke:var(--ok);stroke-dasharray:4 4;stroke-width:1.2}
 .chart text{font-size:11px;fill:var(--faint);font-family:inherit}
+.chart .cap-lbl{fill:var(--ok);font-weight:600}
 .chart .dot{fill:var(--accent);stroke:var(--solid);stroke-width:2}
+
+/* Ghim, thanh công cụ, trần cá nhân & bảng so sánh */
+.row-item{display:flex;align-items:stretch;position:relative}
+.row-item+.row-item::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:.5px solid var(--line)}
+.sec .row-item+.row-item::before{border-color:var(--line)}
+.row-item>.row{flex:1;min-width:0}
+.bm{flex:0 0 44px;display:grid;place-items:center;color:var(--faint);font-size:18px;position:relative;transition:color .16s,transform .16s,background-color .16s}
+.bm::before{content:"";position:absolute;left:0;top:10px;bottom:10px;border-left:.5px solid var(--line)}
+.bm[aria-pressed=true]{color:var(--warn)}
+.bm:active{transform:scale(.86)}
+@media (hover:hover) and (pointer:fine){.bm:hover{background:var(--track)}}
+.bar-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 8px}
+.bar-tools .grp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.btn.sm{padding:6px 12px;font-size:13px}
+.sel{background:rgb(var(--g)/var(--ga));-webkit-backdrop-filter:blur(12px) saturate(1.5);backdrop-filter:blur(12px) saturate(1.5);border:1px solid var(--brd);box-shadow:inset 0 1px 0 var(--spec),0 0 0 .5px var(--edge),var(--sh-s);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;font-weight:500;color:var(--text);max-width:100%}
+.cap-box{padding:8px 16px 14px}
+.cap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cap-row input{flex:1;min-width:140px;height:38px;border-radius:12px;border:1px solid var(--line);background:var(--solid);color:var(--text);padding:0 12px;font:inherit;font-size:15px}
+.cap-err{font-size:12px;color:var(--up);margin-top:6px}
+.cap-msg{font-size:12px;color:var(--ok);margin-top:6px}
+.cmp-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:10px;border-radius:16px;background:var(--track)}
+.cmp-tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:320px}
+.cmp-tbl th,.cmp-tbl td{padding:8px 10px;border-bottom:.5px solid var(--line);text-align:left;vertical-align:top}
+.cmp-tbl tr:last-child th,.cmp-tbl tr:last-child td{border-bottom:0}
+.cmp-tbl th{color:var(--muted);font-weight:600;width:96px;white-space:nowrap}
+.cmp-tbl td{min-width:120px}
+.cmp-rm{font-size:12px;color:var(--up);font-weight:600;margin-top:4px;display:inline-block}
 
 /* Cài đặt */
 .set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px}
@@ -221,11 +249,13 @@ dialog.closing{transform:translate3d(0,100%,0);opacity:1;transition:transform .2
   <section id="v-deal" role="tabpanel" aria-labelledby="tab-deal" hidden>
     <h2>Deal dưới giá trần</h2>
     <div class="chips" id="dealChips" role="group" aria-label="Lọc deal"></div>
+    <div class="bar-tools" id="dealTools"></div>
     <div id="dealList"></div>
   </section>
   <section id="v-search" role="tabpanel" aria-labelledby="tab-search" hidden>
     <label class="field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="Tìm: m1 pro 16, chợ tốt, pin 90…" aria-label="Tìm tin MacBook" enterkeyhint="search" autocomplete="off"></label>
+      <input id="q" type="search" placeholder="Tìm: m1 pro 16, cho tot, pin 90…" aria-label="Tìm tin MacBook" enterkeyhint="search" autocomplete="off"></label>
+    <div class="bar-tools" id="searchTools"></div>
     <div id="searchList"></div>
   </section>
 </main>
@@ -242,6 +272,260 @@ dialog.closing{transform:translate3d(0,100%,0);opacity:1;transition:transform .2
 <dialog id="dlg" aria-labelledby="dlgTitle" autofocus><div class="dlg" id="dlgBody"></div></dialog>
 
 <script>
+/* <mac-tools> */
+function normVi(s) {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+function safeHttpUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n\0\t]/.test(trimmed)) return '';
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (!u.hostname) return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+function parseVndInput(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  let s = String(raw).trim().toLowerCase();
+  if (!s || /^-/.test(s)) return null;
+  s = s.replace(/\s*(vnđ|vnd|đ|₫)\s*$/i, '').trim();
+  if (!s) return null;
+  let val = null;
+  // Dạng rút gọn "26tr5" / "26m5"
+  let m = s.match(/^(\d+)\s*(?:tr|trieu|triệu|m)\s*(\d{1,2})$/);
+  if (m) {
+    val = Number(`${m[1]}.${m[2]}`) * 1e6;
+  } else if ((m = s.match(/^(\d+(?:[.,]\d+)?)\s*(?:tr|trieu|triệu|m)$/))) {
+    val = Number(m[1].replace(',', '.')) * 1e6;
+  } else if ((m = s.match(/^(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:k|nghin|nghìn|ngan|ngàn)$/))) {
+    const numStr = /^\d{1,3}(?:([.,])\d{3})+$/.test(m[1]) ? m[1].replace(/[.,]/g, '') : m[1].replace(',', '.');
+    val = Number(numStr) * 1e3;
+  } else if (/^\d{1,3}(?:[.,\s]\d{3})+$/.test(s)) {
+    val = Number(s.replace(/[.,\s]/g, ''));
+  } else if (/^\d+$/.test(s)) {
+    val = Number(s);
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(val)) return null;
+  const rounded = Math.round(val);
+  if (rounded < 100000 || rounded > 500000000) return null;
+  return rounded;
+}
+function sanitizeCustomCaps(raw) {
+  const out = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of Object.keys(raw)) {
+    if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = Number(raw[k]);
+    if (Number.isFinite(v) && v >= 100000 && v <= 500000000) out[k] = Math.round(v);
+  }
+  return out;
+}
+function sanitizeSavedIds(raw, max = 20) {
+  if (!Array.isArray(raw)) return [];
+  const limit = Number.isInteger(max) && max > 0 ? max : 20;
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+function effectiveCap(target, customCaps) {
+  if (!target || typeof target !== 'object') return null;
+  if (customCaps && target.code && Object.prototype.hasOwnProperty.call(customCaps, target.code)) {
+    const cv = Number(customCaps[target.code]);
+    if (Number.isFinite(cv) && cv > 0) return Math.round(cv);
+  }
+  const tv = Number(target.cap);
+  return Number.isFinite(tv) && tv > 0 ? Math.round(tv) : null;
+}
+function parseIsoDayUtc(iso) {
+  if (typeof iso !== 'string') return null;
+  const m = iso.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return ms;
+}
+function shiftIsoDay(iso, deltaDays) {
+  const ms = parseIsoDayUtc(iso);
+  if (ms == null || !Number.isFinite(deltaDays)) return '';
+  return new Date(ms + Math.round(deltaDays) * 864e5).toISOString().slice(0, 10);
+}
+function filterAndSortListings(list, opts = {}) {
+  const arr = Array.isArray(list) ? list : [];
+  const qNorm = normVi(opts.q || '');
+  const toks = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+  const tests = toks.map(k => /^\d+$/.test(k) ? (h => new RegExp(`(^|[^a-z0-9])${k}(?![a-z0-9])`).test(h)) : (h => h.includes(k)));
+  const src = opts.source && opts.source !== 'all' ? String(opts.source) : '';
+  const byCode = opts.byCode || {};
+  const customCaps = opts.customCaps || null;
+  const onlyUnderCap = Boolean(opts.onlyUnderCap);
+  const sortMode = opts.sort || 'price';
+  const getCap = l => (l && byCode && Object.prototype.hasOwnProperty.call(byCode, l.code))
+    ? effectiveCap(byCode[l.code], customCaps)
+    : null;
+
+  const filtered = arr.filter(l => {
+    if (!l || typeof l !== 'object') return false;
+    if (src && l.source !== src) return false;
+    if (onlyUnderCap) {
+      const c = getCap(l);
+      if (!(c > 0 && l.price > 0 && l.price <= c)) return false;
+    }
+    if (tests.length) {
+      const hay = normVi([
+        l.code, l.chip, l.source, l.cond, l.cpugpu,
+        l.screen && l.screen + '"', l.screen && l.screen + ' inch',
+        l.seller, l.flag, l.battery && 'pin ' + l.battery, l.note,
+      ].filter(Boolean).join(' '));
+      if (!tests.every(fn => fn(hay))) return false;
+    }
+    return true;
+  });
+
+  return filtered.sort((a, b) => {
+    if (sortMode === 'discount') {
+      const ca = getCap(a), cb = getCap(b);
+      const ra = ca > 0 && a.price > 0 ? a.price / ca : Infinity;
+      const rb = cb > 0 && b.price > 0 ? b.price / cb : Infinity;
+      if (ra !== rb) return ra - rb;
+      return (a.price || 0) - (b.price || 0);
+    }
+    if (sortMode === 'newest') {
+      const da = a.last || a.first || '';
+      const db = b.last || b.first || '';
+      if (da !== db) return db.localeCompare(da);
+      return (a.price || 0) - (b.price || 0);
+    }
+    const pd = (a.price || 0) - (b.price || 0);
+    if (pd !== 0) return pd;
+    return (b.last || b.first || '').localeCompare(a.last || a.first || '');
+  });
+}
+function computeMacChartDomain(vals, cap) {
+  const nums = (Array.isArray(vals) ? vals : []).filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+  if (!nums.length) return null;
+  const dMin = Math.min(...nums);
+  const dMax = Math.max(...nums);
+  const flat = dMin === dMax;
+  let lo, hi;
+  if (flat) {
+    const pad = Math.max(Math.round(dMin * 0.03), 100000);
+    lo = Math.max(0, dMin - pad);
+    hi = dMax + pad;
+  } else {
+    const range = dMax - dMin;
+    lo = Math.max(0, dMin - range * 0.12);
+    hi = dMax + range * 0.12;
+  }
+  const hasCap = typeof cap === 'number' && Number.isFinite(cap) && cap > 0;
+  if (!hasCap) return { lo, hi, capPos: 'none' };
+  const dataSpan = Math.max(dMax - dMin, dMax * 0.04, 1);
+  if (cap < dMin - dataSpan * 0.35) return { lo, hi, capPos: 'below' };
+  if (cap > dMax + dataSpan * 0.35) return { lo, hi, capPos: 'above' };
+  lo = Math.max(0, Math.min(lo, cap - dataSpan * 0.08));
+  hi = Math.max(hi, cap + dataSpan * 0.08);
+  return { lo, hi, capPos: 'in' };
+}
+function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3) {
+  const arr = Array.isArray(listings) ? listings : [];
+  const limit = Number.isInteger(max) && max > 0 ? max : 3;
+  const ids = sanitizeSavedIds(savedIds, 20);
+  const idx = new Map();
+  for (const l of arr) {
+    if (l && typeof l.id === 'string' && l.id && !idx.has(l.id)) idx.set(l.id, l);
+  }
+  const out = [];
+  for (const id of ids) {
+    const l = idx.get(id);
+    if (!l) continue;
+    const t = (byCode && Object.prototype.hasOwnProperty.call(byCode, l.code)) ? byCode[l.code] : null;
+    const cap = effectiveCap(t, customCaps);
+    const price = Number.isFinite(Number(l.price)) ? Number(l.price) : null;
+    out.push({
+      id: l.id,
+      code: l.code || '',
+      source: l.source || '',
+      cond: l.cond || '',
+      price,
+      cap,
+      diff: cap != null && price != null ? price - cap : null,
+      pct: cap > 0 && price != null ? Math.round((1 - price / cap) * 100) : null,
+      screen: l.screen ?? null,
+      cpugpu: l.cpugpu || '',
+      battery: l.battery ?? null,
+      cycle: l.cycle ?? null,
+      warranty: l.warranty ?? null,
+      flag: l.flag || '',
+      last: l.last || l.first || '',
+      url: safeHttpUrl(l.url),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+function listingsToCsv(list, opts = {}) {
+  const arr = Array.isArray(list) ? list : [];
+  const byCode = opts.byCode || {};
+  const customCaps = opts.customCaps || null;
+  const csvCell = v => {
+    if (v == null) return '';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
+    let s = String(v);
+    const isNumText = /^-?\d+(?:\.\d+)?$/.test(s.trim());
+    if (!isNumText && (/^[\t\r\n]/.test(s) || /^\s*[=+\-@]/.test(s))) s = "'" + s;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['Mã máy', 'Nguồn', 'Tình trạng', 'Giá', 'Giá niêm yết', 'Trần mục tiêu', 'Chênh lệch', 'Màn hình', 'CPU/GPU', 'Pin (%)', 'Chu kỳ sạc', 'Bảo hành (tháng)', 'Cờ', 'Thấy gần nhất', 'URL'];
+  const rows = [header.map(csvCell).join(',')];
+  for (const l of arr) {
+    if (!l || typeof l !== 'object') continue;
+    const t = (byCode && Object.prototype.hasOwnProperty.call(byCode, l.code)) ? byCode[l.code] : null;
+    const cap = effectiveCap(t, customCaps);
+    const price = Number.isFinite(Number(l.price)) ? Number(l.price) : null;
+    const diff = cap != null && price != null ? price - cap : null;
+    rows.push([
+      l.code || '',
+      l.source || '',
+      l.cond || '',
+      price,
+      Number.isFinite(Number(l.list)) && Number(l.list) > 0 ? Number(l.list) : '',
+      cap,
+      diff,
+      l.screen ?? '',
+      l.cpugpu || '',
+      l.battery ?? '',
+      l.cycle ?? '',
+      l.warranty ?? '',
+      l.flag || '',
+      l.last || l.first || '',
+      safeHttpUrl(l.url),
+    ].map(csvCell).join(','));
+  }
+  return '\uFEFF' + rows.join('\r\n');
+}
+/* </mac-tools> */
+
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const vnd = v => v == null ? '–' : v.toLocaleString('vi-VN') + ' đ';
@@ -250,18 +534,50 @@ const dmy = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
 const isNew = c => /mới|new|seal/i.test(c || '') && !/like\s*new|như mới|99/i.test(c || '');
 const SHEET = 'https://docs.google.com/spreadsheets/d/1A_vyHncnOD0s9aiWlJ1qBzIOuGW-ERapP0IAlg9c5-Y/edit';
 const WINDOW_DAYS = 14;
-const S = { data: null, cond: 'all', chip: 'all', clean: false, tab: 'cfg', q: '', range: 90, offline: false, dlgCode: '' };
-try { Object.assign(S, JSON.parse(localStorage.getItem('view') || '{}'), { data: null, offline: false, dlgCode: '' }); } catch {}
-if (![30, 90, 365].includes(Number(S.range))) S.range = 90;
-S.clean = Boolean(S.clean);
-const save = () => { try { localStorage.setItem('view', JSON.stringify({ cond: S.cond, chip: S.chip, clean: S.clean, tab: S.tab, range: S.range })); } catch {} };
+const MAX_COMPARE = 3;
+const S = {
+  data: null, cond: 'all', chip: 'all', source: 'all', clean: false, tab: 'cfg',
+  q: '', range: 90, dealSort: 'discount', searchSort: 'price',
+  customCaps: Object.create(null), saved: [], offline: false, dlgCode: '', lastDeals: [], lastSearch: [],
+};
+try {
+  const savedView = JSON.parse(localStorage.getItem('view') || '{}');
+  if (savedView && typeof savedView === 'object') {
+    if (['all', 'new', 'used'].includes(savedView.cond)) S.cond = savedView.cond;
+    if (typeof savedView.chip === 'string' && savedView.chip) S.chip = savedView.chip;
+    if (typeof savedView.source === 'string' && savedView.source) S.source = savedView.source;
+    S.clean = Boolean(savedView.clean);
+    if (['cfg', 'deal', 'search'].includes(savedView.tab)) S.tab = savedView.tab;
+    if ([30, 90, 365].includes(Number(savedView.range))) S.range = Number(savedView.range);
+    if (['discount', 'price', 'newest'].includes(savedView.dealSort)) S.dealSort = savedView.dealSort;
+    if (['price', 'discount', 'newest'].includes(savedView.searchSort)) S.searchSort = savedView.searchSort;
+    S.customCaps = sanitizeCustomCaps(savedView.customCaps);
+    S.saved = sanitizeSavedIds(savedView.saved);
+  }
+} catch {}
+const save = () => {
+  try {
+    localStorage.setItem('view', JSON.stringify({
+      cond: S.cond, chip: S.chip, source: S.source, clean: S.clean, tab: S.tab,
+      range: S.range, dealSort: S.dealSort, searchSort: S.searchSort,
+      customCaps: S.customCaps, saved: S.saved,
+    }));
+  } catch {}
+};
 
-function refDate() {
+function refDayIso() {
   const iso = (S.data?.time || '').slice(0, 10);
-  return iso ? new Date(iso) : new Date();
+  if (parseIsoDayUtc(iso) != null) return iso;
+  return new Date().toISOString().slice(0, 10);
 }
 function windowDays() { return S.data?.settings?.windowDays || WINDOW_DAYS; }
-function windowSince() { return new Date(refDate() - windowDays() * 864e5).toISOString().slice(0, 10); }
+function windowSince() { return shiftIsoDay(refDayIso(), -windowDays()); }
+function targetsByCode() {
+  const out = Object.create(null);
+  for (const t of (S.data?.targets || [])) if (t && t.code) out[t.code] = t;
+  return out;
+}
+function capOf(t) { return effectiveCap(t, S.customCaps); }
 function matchesFilter(l) {
   return l.price > 0
     && (S.cond === 'all' || (S.cond === 'new') === isNew(l.cond))
@@ -289,7 +605,7 @@ function stats(list) {
 }
 function pointsInRange(h, days) {
   if (!h || !h.length) return [];
-  const since = new Date(refDate() - days * 864e5).toISOString().slice(0, 10);
+  const since = shiftIsoDay(refDayIso(), -days);
   const pts = [];
   let prev = null;
   for (const pt of h) {
@@ -304,9 +620,9 @@ function lowBadge(code, curMin) {
   if (curMin == null) return null;
   const h = (S.data?.history || {})[code] || [];
   if (h.length < 2) return null;
-  const ref = refDate();
-  const firstDate = h[0][0] ? new Date(h[0][0]) : null;
-  const spanDays = firstDate && !isNaN(firstDate) ? Math.round((ref - firstDate) / 864e5) : 0;
+  const refMs = parseIsoDayUtc(refDayIso());
+  const firstMs = parseIsoDayUtc(h[0][0]);
+  const spanDays = refMs != null && firstMs != null ? Math.round((refMs - firstMs) / 864e5) : 0;
   for (const days of [90, 30]) {
     if (spanDays < days * 2 / 3) continue;  // lịch sử mới 1-2 ngày thì chưa được gọi là "đáy 30 ngày"
     const pts = pointsInRange(h, days);
@@ -335,32 +651,84 @@ const chg = t => t && t.d ? `<small class="${t.cls}">${t.d < 0 ? '▼' : '▲'} 
 const screensLabel = arr => arr && arr.length ? arr.join('", ') + '"' : '';
 const listingSub = l => [l.source, l.cond, l.screen && l.screen + '"', l.cpugpu, l.battery && 'Pin ' + l.battery + '%', l.warranty && 'BH ' + l.warranty + 'th', l.last && 'thấy ' + dmy(l.last)].filter(Boolean).map(esc).join(' · ');
 const listingRow = (l, title, opts = {}) => {
-  const hasUrl = /^https?:\/\//.test(l.url || '');
+  const url = safeHttpUrl(l.url);
   const flag = l.flag ? ` <span class="pill warn">${esc(l.flag)}</span>` : '';
   const low = opts.low ? ` <span class="pill down">${esc(opts.low.label)}</span>` : '';
   const stale = opts.stale ? ' <span class="pill flat">có thể đã bán</span>' : '';
+  const badgePrefix = opts.prefix || '';
   const cls = opts.stale ? 'row stale' : 'row';
-  const body = `<div style="min-width:0"><div class="t">${esc(title || l.code)}${low}${flag}${stale}</div><div class="s">${listingSub(l)}</div></div>
-  <div class="r"><div class="price">${tr(l.price)}${l.list > l.price ? `<small class="flat"><s>${tr(l.list)}</s></small>` : ''}</div>${hasUrl ? '<span class="chev" aria-hidden="true">›</span>' : ''}</div>`;
-  return hasUrl ? `<a class="${cls}" href="${esc(l.url)}" target="_blank" rel="noopener">${body}</a>` : `<div class="${cls}">${body}</div>`;
+  const body = `<div style="min-width:0"><div class="t">${badgePrefix}${esc(title || l.code)}${low}${flag}${stale}</div><div class="s">${listingSub(l)}</div></div>
+  <div class="r"><div class="price">${tr(l.price)}${l.list > l.price ? `<small class="flat"><s>${tr(l.list)}</s></small>` : ''}</div>${url ? '<span class="chev" aria-hidden="true">›</span>' : ''}</div>`;
+  const rowEl = url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<div class="${cls}">${body}</div>`;
+  if (!l.id) return rowEl;
+  const isSaved = S.saved.includes(l.id);
+  return `<div class="row-item">${rowEl}<button type="button" class="bm" data-bm="${esc(l.id)}" aria-pressed="${isSaved}" aria-label="${isSaved ? 'Bỏ ghim tin' : 'Ghim tin để so sánh'}">${isSaved ? '★' : '☆'}</button></div>`;
 };
+function downloadCsv(filename, csvText) {
+  try {
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {}
+}
+function toggleSave(id) {
+  if (!id) return;
+  const idx = S.saved.indexOf(id);
+  if (idx >= 0) S.saved.splice(idx, 1);
+  else {
+    if (S.saved.length >= 20) S.saved.shift();
+    S.saved.push(id);
+  }
+  save();
+  if (S.data) render();
+}
+function buildToolsHtml(kind, count) {
+  const sortKey = kind === 'deal' ? S.dealSort : S.searchSort;
+  const sortId = kind === 'deal' ? 'dealSort' : 'searchSort';
+  const liveCount = buildCompareItems(S.data?.listings || [], S.saved, targetsByCode(), S.customCaps, 20).length;
+  const extra = liveCount > MAX_COMPARE ? ` · +${liveCount - MAX_COMPARE}` : '';
+  const staleNote = S.saved.length > liveCount ? ` · ${S.saved.length - liveCount} hết` : '';
+  return `<div class="grp">
+    <select class="sel" id="${sortId}" aria-label="Sắp xếp">
+      <option value="discount"${sortKey === 'discount' ? ' selected' : ''}>Dưới trần sâu nhất</option>
+      <option value="price"${sortKey === 'price' ? ' selected' : ''}>Giá thấp → cao</option>
+      <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>Mới thấy nhất</option>
+    </select>
+  </div>
+  <div class="grp">
+    <button type="button" class="btn sm" data-open-cmp>★ So sánh (${Math.min(liveCount, MAX_COMPARE)}/${MAX_COMPARE}${extra}${staleNote})</button>
+    <button type="button" class="btn sm" data-csv="${kind}"${count ? '' : ' disabled'}>Xuất CSV</button>
+  </div>`;
+}
 
 function render() {
   const d = S.data;
   if (!d) return;
   const acts = active(), targets = (d.targets || []).slice().sort((a, b) => a.order - b.order || a.ram - b.ram || a.ssd - b.ssd);
-  const byCode = Object.fromEntries(targets.map(t => [t.code, t]));
+  const byCode = targetsByCode();
+  const sources = [...new Set(acts.map(l => l.source).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
+  if (S.source !== 'all' && !sources.includes(S.source)) S.source = 'all';
   const per = Object.fromEntries(targets.map(t => [t.code, stats(acts.filter(l => l.code === t.code))]));
   const lows = Object.fromEntries(targets.map(t => [t.code, per[t.code] ? lowBadge(t.code, per[t.code].min) : null]));
-  const deals = acts.filter(l => byCode[l.code] && l.price <= byCode[l.code].cap).sort((a, b) => a.price / byCode[a.code].cap - b.price / byCode[b.code].cap);
+  const deals = filterAndSortListings(acts, {
+    source: S.source, sort: S.dealSort, byCode, customCaps: S.customCaps, onlyUnderCap: true,
+  });
+  S.lastDeals = deals;
 
   // KPI
-  const under = targets.filter(t => per[t.code] && per[t.code].min <= t.cap).length;
+  const allDealsCount = acts.filter(l => { const c = capOf(byCode[l.code]); return c > 0 && l.price <= c; }).length;
+  const under = targets.filter(t => { const c = capOf(t); return per[t.code] && c > 0 && per[t.code].min <= c; }).length;
   const best = targets.map(t => per[t.code] && { t, v: per[t.code].min }).filter(Boolean).sort((a, b) => a.v - b.v)[0];
   $('#kpis').innerHTML = [
     [acts.length, `tin trong ${windowDays()} ngày`],
     [`${under}/${targets.length}`, 'cấu hình dưới trần'],
-    [deals.length, 'deal đang có'],
+    [allDealsCount, 'deal đang có'],
     [best ? tr(best.v) : '–', best ? `rẻ nhất · ${best.t.chip} ${best.t.ram}/${best.t.ssd}` : 'rẻ nhất'],
   ].map(([b, s], i) => `<div class="kpi" style="--i:${i}"><b class="num">${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
 
@@ -375,54 +743,78 @@ function render() {
   const groups = [...new Set(shown.map(t => t.chip))];
   $('#cfgList').innerHTML = groups.map((g, gi) => {
     const rows = shown.filter(t => t.chip === g).map(t => {
-      const s = per[t.code], tt = trend(t.code), ok = s && s.min <= t.cap, lb = lows[t.code];
+      const s = per[t.code], tt = trend(t.code), cap = capOf(t), ok = s && cap > 0 && s.min <= cap, lb = lows[t.code];
+      const hasCustom = Object.prototype.hasOwnProperty.call(S.customCaps, t.code);
       const cheapest = s && acts.filter(l => l.code === t.code).sort((a, b) => a.price - b.price)[0];
       return `<button type="button" class="row" data-code="${esc(t.code)}">
-        <div style="min-width:0"><div class="t">${esc(t.ram)}GB · ${t.ssd >= 1024 ? t.ssd / 1024 + 'TB' : t.ssd + 'GB'} <span class="pill ${ok ? 'ok' : 'flat'}">${ok ? 'Dưới trần' : 'Trần ' + tr(t.cap)}</span>${lb ? ` <span class="pill down">${esc(lb.label)}</span>` : ''}</div>
+        <div style="min-width:0"><div class="t">${esc(t.ram)}GB · ${t.ssd >= 1024 ? t.ssd / 1024 + 'TB' : t.ssd + 'GB'} <span class="pill ${ok ? 'ok' : 'flat'}">${ok ? (hasCustom ? 'Dưới trần ★' : 'Dưới trần') : (cap ? 'Trần ' + tr(cap) + (hasCustom ? ' ★' : '') : 'Chưa đặt trần')}</span>${lb ? ` <span class="pill down">${esc(lb.label)}</span>` : ''}</div>
         <div class="s">${s ? `${s.n} tin · rẻ nhất ở ${esc(cheapest.source)} · ${esc(t.need)}` : 'Chưa có tin trong ' + windowDays() + ' ngày'}</div></div>
         <div class="r">${spark(t.code)}<div class="price">${s ? tr(s.min) : '–'}${chg(tt)}</div><span class="chev" aria-hidden="true">›</span></div></button>`;
     }).join('');
     return `<div class="ghead"><span>${esc(g)}</span><small>${esc(screensLabel(byCode[shown.find(t => t.chip === g).code].screens))}</small></div><div class="group" style="--i:${gi + 4}">${rows}</div>`;
   }).join('') || '<div class="empty">Không có cấu hình nào khớp bộ lọc.</div>';
 
-  // Deal (chip "Ẩn MDM/lỗi" ở cả tab Deal — nơi cần lọc nhất)
-  $('#dealChips').innerHTML = `<button type="button" class="chip" data-k="clean" data-v="1" aria-pressed="${S.clean}">Ẩn MDM/lỗi</button>`;
+  // Deal (chip "Ẩn MDM/lỗi" + lọc theo nguồn bán + sắp xếp + so sánh + xuất CSV)
+  $('#dealChips').innerHTML = [
+    `<button type="button" class="chip" data-k="clean" data-v="1" aria-pressed="${S.clean}">Ẩn MDM/lỗi</button>`,
+    `<button type="button" class="chip" data-k="source" data-v="all" aria-pressed="${S.source === 'all'}">Mọi shop</button>`,
+    ...sources.map(src => `<button type="button" class="chip" data-k="source" data-v="${esc(src)}" aria-pressed="${S.source === src}">${esc(src)}</button>`),
+  ].join('');
+  $('#dealTools').innerHTML = buildToolsHtml('deal', deals.length);
   $('#dealList').innerHTML = deals.length ? `<div class="group">${deals.map(l => {
-    const pct = Math.round((1 - l.price / byCode[l.code].cap) * 100);
+    const c = capOf(byCode[l.code]);
+    const pct = c > 0 ? Math.round((1 - l.price / c) * 100) : 0;
     const lb = lows[l.code] && per[l.code] && l.price === per[l.code].min ? lows[l.code] : null;
-    return listingRow(l, l.code, { low: lb }).replace('<div class="t">', `<div class="t"><span class="pill ok">−${pct}%</span> `);
+    return listingRow(l, l.code, { low: lb, prefix: `<span class="pill ok">−${pct}%</span> ` });
   }).join('')}</div>` : '<div class="empty">Chưa có tin nào dưới giá trần. Phím tắt sẽ báo khi có.</div>';
 
-  renderSearch(acts);
+  renderSearch(acts, byCode);
   const t = new Date(d.time);
   const p2 = n => String(n).padStart(2, '0');
   const baseStatus = isNaN(t) ? '' : `Cập nhật ${p2(t.getHours())}:${p2(t.getMinutes())} · ${p2(t.getDate())}/${p2(t.getMonth() + 1)}`;
   $('#status').textContent = S.offline ? (baseStatus ? `${baseStatus} · bản lưu offline` : 'Đang xem bản lưu offline') : baseStatus;
 }
-function renderSearch(acts = active()) {
-  const toks = S.q.toLowerCase().normalize('NFC').split(/\s+/).filter(Boolean);
-  if (!toks.length) { $('#searchList').innerHTML = '<div class="empty">Gõ dòng máy, RAM, nguồn bán… để tìm trong mọi tin đang có.</div>'; return; }
-  // Số đứng riêng ("16") phải khớp nguyên từ, để không dính "16GPU"
-  const tests = toks.map(k => /^\d+$/.test(k) ? (h => new RegExp(`(^|[^\\w])${k}(?!\\w)`).test(h)) : (h => h.includes(k)));
-  const hit = acts.filter(l => { const h = [l.code, l.chip, l.source, l.cond, l.cpugpu, l.screen && l.screen + '"', l.screen && l.screen + ' inch', l.seller, l.flag, l.battery && 'pin ' + l.battery].join(' ').toLowerCase(); return tests.every(t => t(h)); })
-    .sort((a, b) => a.price - b.price);
-  $('#searchList').innerHTML = hit.length ? `<div class="ghead"><span>${hit.length} tin</span><small>giá thấp → cao</small></div><div class="group">${hit.slice(0, 100).map(l => listingRow(l)).join('')}</div>` : '<div class="empty">Không thấy tin nào khớp.</div>';
+function renderSearch(acts = active(), byCode = targetsByCode()) {
+  const hasQuery = Boolean(normVi(S.q));
+  if (!hasQuery) {
+    S.lastSearch = [];
+    $('#searchTools').innerHTML = buildToolsHtml('search', 0);
+    $('#searchList').innerHTML = '<div class="empty">Gõ dòng máy, RAM, nguồn bán… (có dấu hoặc không dấu) để tìm trong mọi tin đang có.</div>';
+    return;
+  }
+  const hit = filterAndSortListings(acts, { q: S.q, sort: S.searchSort, byCode, customCaps: S.customCaps });
+  S.lastSearch = hit;
+  const sortLabel = S.searchSort === 'discount' ? 'dưới trần sâu nhất' : S.searchSort === 'newest' ? 'mới thấy nhất' : 'giá thấp → cao';
+  $('#searchTools').innerHTML = buildToolsHtml('search', hit.length);
+  $('#searchList').innerHTML = hit.length ? `<div class="ghead"><span>${hit.length} tin</span><small>${sortLabel}</small></div><div class="group">${hit.slice(0, 100).map(l => listingRow(l)).join('')}</div>` : '<div class="empty">Không thấy tin nào khớp.</div>';
 }
 
 // Biểu đồ lịch sử giá thấp nhất (bước) + đường giá trần + chọn phạm vi 30/90/365 ngày
 function chart(h, cap, rangeDays = S.range) {
   const pts = pointsInRange(h, rangeDays);
   if (pts.length < 2) return `<div class="sub" style="padding:4px 16px 12px">Cần thêm vài ngày quét trong ${rangeDays} ngày qua để vẽ lịch sử giá.</div>`;
-  const W = 600, H = 170, P = 24, vals = pts.map(p => p[1]).concat(cap ? [cap] : []);
-  const lo = Math.min(...vals) * .98, hi = Math.max(...vals) * 1.02;
+  const dom = computeMacChartDomain(pts.map(p => p[1]), cap);
+  if (!dom) return `<div class="sub" style="padding:4px 16px 12px">Chưa có dữ liệu hợp lệ để vẽ biểu đồ.</div>`;
+  const W = 600, H = 170, P = 24;
+  const { lo, hi, capPos } = dom;
   const span = hi - lo || 1;
   const x = i => P + i / (pts.length - 1) * (W - 2 * P), y = v => H - P - (v - lo) / span * (H - 2 * P);
   let d = `M${x(0)},${y(pts[0][1])}`;
   for (let i = 1; i < pts.length; i++) d += ` H${x(i)} V${y(pts[i][1])}`;
   const last = pts[pts.length - 1];
+  let capSvg = '';
+  if (capPos === 'in') {
+    const cy = y(cap);
+    const lblY = Math.min(Math.max(cy - 5, P + 10), H - P - 6);
+    capSvg = `<line class="cap" x1="${P}" x2="${W - P}" y1="${cy}" y2="${cy}"/><text class="cap-lbl" x="${W - P}" y="${lblY}" text-anchor="end">trần ${tr(cap)}</text>`;
+  } else if (capPos === 'above') {
+    capSvg = `<text class="cap-lbl" x="${W - P}" y="${P - 6}" text-anchor="end">↑ trần ${tr(cap)} (cao hơn khung)</text>`;
+  } else if (capPos === 'below') {
+    capSvg = `<text class="cap-lbl" x="${W - P}" y="${H - P + 14}" text-anchor="end">↓ trần ${tr(cap)} (thấp hơn khung)</text>`;
+  }
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Lịch sử giá thấp nhất ${rangeDays} ngày">
     <defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
-    ${cap ? `<line class="cap" x1="${P}" x2="${W - P}" y1="${y(cap)}" y2="${y(cap)}"/><text x="${W - P}" y="${y(cap) - 5}" text-anchor="end">trần ${tr(cap)}</text>` : ''}
+    ${capSvg}
     <path class="ar" d="${d} V${H - P} H${x(0)} Z"/><path class="ln" d="${d}"/>
     <circle class="dot" cx="${x(pts.length - 1)}" cy="${y(last[1])}" r="4.5"/>
     <text x="${P}" y="${H - 6}">${esc(dmy(pts[0][0]) || 'trước')}</text><text x="${W - P}" y="${H - 6}" text-anchor="end">${esc(dmy(last[0]))} · ${tr(last[1])}</text>
@@ -432,17 +824,43 @@ function chart(h, cap, rangeDays = S.range) {
 function openCfg(code) {
   const t = S.data.targets.find(x => x.code === code), list = active().filter(l => l.code === code).sort((a, b) => a.price - b.price), s = stats(list);
   const oldList = staleListings(code);
-  const ok = s && s.min <= t.cap;
+  const cap = capOf(t);
+  const hasCustom = Object.prototype.hasOwnProperty.call(S.customCaps, code);
+  const ok = s && cap > 0 && s.min <= cap;
   const lb = s ? lowBadge(code, s.min) : null;
   const scr = screensLabel(t.screens);
   S.dlgCode = code;
   $('#dlgBody').innerHTML = `<div class="dlg-h"><div><div class="sub">${[t.chip, scr, 'cần ' + t.need].filter(Boolean).map(esc).join(' · ')}</div><h2 id="dlgTitle">${esc(t.code)}</h2></div><button type="button" class="close" data-close aria-label="Đóng">✕</button></div>
     <div class="big">${s ? vnd(s.min) : 'Chưa có tin'}</div>
-    <span class="pill ${ok ? 'ok' : 'warn'}">${s ? ok ? `Thấp hơn trần ${tr(t.cap - s.min)}` : `Cao hơn trần ${tr(s.min - t.cap)}` : 'Trần ' + tr(t.cap)}</span>${lb ? ` <span class="pill down">${esc(lb.full)}</span>` : ''}
+    <span class="pill ${ok ? 'ok' : 'warn'}">${s ? (cap > 0 ? (ok ? `Thấp hơn trần ${tr(cap - s.min)}` : `Cao hơn trần ${tr(s.min - cap)}`) : 'Chưa đặt trần') : (cap > 0 ? 'Trần ' + tr(cap) : 'Chưa đặt trần')}</span>${hasCustom ? ' <span class="pill flat">Trần cá nhân</span>' : ''}${lb ? ` <span class="pill down">${esc(lb.full)}</span>` : ''}
     ${s ? `<div class="stats"><div><span>Số tin</span><b>${s.n}</b></div><div><span>Trung vị</span><b>${tr(s.med)}</b></div><div><span>Trung bình</span><b>${tr(s.avg)}</b></div><div><span>Cao nhất</span><b>${tr(s.max)}</b></div></div>` : ''}
-    <div class="sec"><div class="sec-h"><h3>Giá thấp nhất theo ngày</h3><div class="seg sm" role="group" aria-label="Phạm vi biểu đồ">${[30, 90, 365].map(r => `<button type="button" data-range="${r}" aria-pressed="${S.range === r}">${r}N</button>`).join('')}</div></div><div id="dlgChart">${chart((S.data.history || {})[code] || [], t.cap, S.range)}</div></div>
+    <div class="sec"><div class="sec-h"><h3>Giá trần mục tiêu</h3></div><div class="cap-box"><div class="cap-row"><input id="capInput" type="text" inputmode="decimal" placeholder="VD: 26,5tr hoặc 26.500.000" value="${hasCustom ? esc(cap) : ''}" aria-label="Giá trần cá nhân"><button type="button" class="btn sm" data-cap-save>Lưu trần</button>${hasCustom ? '<button type="button" class="btn sm" data-cap-reset>Mặc định</button>' : ''}</div><div class="sub" style="margin-top:6px">Mặc định từ sheet: ${t.cap ? vnd(t.cap) : 'chưa đặt'}${hasCustom ? ` · đang dùng ${vnd(cap)}` : ''}.</div><div id="capMsg" class="cap-msg" hidden></div><div id="capErr" class="cap-err" role="alert" hidden></div></div></div>
+    <div class="sec"><div class="sec-h"><h3>Giá thấp nhất theo ngày</h3><div class="seg sm" role="group" aria-label="Phạm vi biểu đồ">${[30, 90, 365].map(r => `<button type="button" data-range="${r}" aria-pressed="${S.range === r}">${r}N</button>`).join('')}</div></div><div id="dlgChart">${chart((S.data.history || {})[code] || [], cap, S.range)}</div></div>
     <div class="sec"><h3>Tin đang bán</h3>${list.map(l => listingRow(l, l.source + (l.cond ? ' · ' + l.cond : ''), { low: lb && l.price === s.min ? lb : null })).join('') || '<div class="sub" style="padding:4px 16px 14px">Không có tin trong cửa sổ thống kê.</div>'}</div>
     ${oldList.length ? `<details class="sec stale-sec"><summary>Tin cũ hơn ${windowDays()} ngày (${oldList.length}) · có thể đã bán</summary>${oldList.map(l => listingRow(l, l.source + (l.cond ? ' · ' + l.cond : ''), { stale: true })).join('')}</details>` : ''}`;
+  show();
+}
+function openCompare() {
+  const byCode = targetsByCode();
+  const items = buildCompareItems(S.data?.listings || [], S.saved, byCode, S.customCaps, MAX_COMPARE);
+  S.dlgCode = '';
+  const clearRow = S.saved.length > 0 ? `<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn sm" data-cmp-clear>Xoá tất cả ghim (${S.saved.length})</button></div>` : '';
+  const body = items.length ? `<div class="cmp-wrap"><table class="cmp-tbl">
+    <tr><th>Máy</th>${items.map(it => `<td><b>${esc(it.code)}</b><div class="sub">${esc(it.source)}</div><button type="button" class="cmp-rm" data-cmp-rm="${esc(it.id)}">Bỏ ghim</button></td>`).join('')}</tr>
+    <tr><th>Giá</th>${items.map(it => `<td class="num"><b>${vnd(it.price)}</b></td>`).join('')}</tr>
+    <tr><th>So với trần</th>${items.map(it => `<td>${it.cap ? `<span class="pill ${it.diff <= 0 ? 'ok' : 'warn'}">${it.diff <= 0 ? `−${tr(-it.diff)} (−${it.pct}%)` : `+${tr(it.diff)}`}</span>` : '–'}</td>`).join('')}</tr>
+    <tr><th>Tình trạng</th>${items.map(it => `<td>${esc(it.cond || '–')}</td>`).join('')}</tr>
+    <tr><th>Màn / GPU</th>${items.map(it => `<td>${esc([it.screen && it.screen + '"', it.cpugpu].filter(Boolean).join(' · ') || '–')}</td>`).join('')}</tr>
+    <tr><th>Pin / Sạc</th>${items.map(it => `<td>${esc([it.battery != null && it.battery + '%', it.cycle != null && it.cycle + ' lần'].filter(Boolean).join(' · ') || '–')}</td>`).join('')}</tr>
+    <tr><th>Bảo hành</th>${items.map(it => `<td>${it.warranty != null ? esc(it.warranty + ' tháng') : '–'}</td>`).join('')}</tr>
+    <tr><th>Cảnh báo</th>${items.map(it => `<td>${it.flag ? `<span class="pill warn">${esc(it.flag)}</span>` : '–'}</td>`).join('')}</tr>
+    <tr><th>Gần nhất</th>${items.map(it => `<td>${esc(dmy(it.last) || '–')}</td>`).join('')}</tr>
+    <tr><th>Liên kết</th>${items.map(it => `<td>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Mở tin ›</a>` : '–'}</td>`).join('')}</tr>
+  </table></div>${clearRow}`
+  : (S.saved.length > 0
+    ? `<div class="empty" style="margin-top:12px">Cả ${S.saved.length} tin đã ghim hiện không còn trong dữ liệu mới nhất. Bấm nút bên dưới để dọn sạch danh sách ghim.</div>${clearRow}`
+    : '<div class="empty" style="margin-top:12px">Chưa ghim tin nào. Bấm biểu tượng ☆ ở cạnh tin trong tab Deal hoặc Tìm kiếm để ghim tối đa 3 máy so sánh.</div>');
+  $('#dlgBody').innerHTML = `<div class="dlg-h"><h2 id="dlgTitle">So sánh tin đã ghim (${items.length}/${MAX_COMPARE})</h2><button type="button" class="close" data-close aria-label="Đóng">✕</button></div>${body}`;
   show();
 }
 function openSettings() {
@@ -454,10 +872,29 @@ function openSettings() {
     <div class="sec"><div class="set"><span>Giao diện</span><div class="seg" id="themeSeg">${[['auto', 'Tự động'], ['light', 'Sáng'], ['dark', 'Tối']].map(([v, l]) => `<button type="button" data-theme="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>
     <label class="set"><span>Độ mờ của kính<div class="sub">Trái: trong suốt · Phải: mờ đục</div></span><input type="range" id="tint" min="0" max="1" step="0.05" value="${getComputedStyle(document.documentElement).getPropertyValue('--tint').trim() || .35}"></label></div>
     ${shopHtml}
-    <div class="sec"><a class="row" href="${SHEET}" target="_blank" rel="noopener"><div class="t">Mở Google Sheet dữ liệu</div><span class="chev" aria-hidden="true">›</span></a>
-    <a class="row" href="https://github.com/HienPhuong99/MacbookPrice/blob/main/HUONG-DAN-PHIM-TAT.md" target="_blank" rel="noopener"><div class="t">Cài Phím tắt cho iPhone</div><span class="chev" aria-hidden="true">›</span></a></div>
+    <div class="sec"><a class="row" href="${SHEET}" target="_blank" rel="noopener noreferrer"><div class="t">Mở Google Sheet dữ liệu</div><span class="chev" aria-hidden="true">›</span></a>
+    <a class="row" href="https://github.com/HienPhuong99/MacbookPrice/blob/main/HUONG-DAN-PHIM-TAT.md" target="_blank" rel="noopener noreferrer"><div class="t">Cài Phím tắt cho iPhone</div><span class="chev" aria-hidden="true">›</span></a></div>
     <p class="sub" style="margin:14px 4px 0">Giá lấy từ sheet "Dò giá MacBook 2027" và các shop tự quét 9:30 & 21:30 mỗi ngày. Thêm vào Màn hình chính: Safari → Chia sẻ → Thêm vào MH chính.</p>`;
   show();
+}
+
+function saveCustomCapFromDialog() {
+  if (!S.dlgCode) return;
+  const inp = $('#capInput'), err = $('#capErr'), msg = $('#capMsg');
+  if (!inp || !err || !msg) return;
+  const val = parseVndInput(inp.value);
+  if (val == null) {
+    msg.hidden = true;
+    err.hidden = false;
+    err.textContent = 'Nhập giá hợp lệ (VD: 26,5tr, 26.500.000đ, 500k; từ 100.000 đến 500.000.000 đ).';
+    return;
+  }
+  S.customCaps[S.dlgCode] = val;
+  save();
+  render();
+  openCfg(S.dlgCode);
+  const msg2 = $('#capMsg');
+  if (msg2) { msg2.hidden = false; msg2.textContent = `Đã lưu trần cá nhân: ${vnd(val)}.`; }
 }
 
 // Sheet: mở/đóng có chuyển động, vuốt xuống để đóng
@@ -474,12 +911,36 @@ function endDrag(cancel) {
   if (far) hide();
   else { dlg.style.transition = 'transform .3s var(--ios)'; dlg.style.transform = ''; setTimeout(() => dlg.style.transition = '', 300); }
 }
-dlg.addEventListener('pointerdown', e => { if (dlg.scrollTop <= 0 && e.target.closest('.dlg-h,.dlg') && !e.target.closest('a,button,input,summary')) drag = { y: e.clientY, dy: 0 }; });
+dlg.addEventListener('pointerdown', e => { if (dlg.scrollTop <= 0 && e.target.closest('.dlg-h,.dlg') && !e.target.closest('a,button,input,summary,table')) drag = { y: e.clientY, dy: 0 }; });
 addEventListener('pointermove', e => { if (!drag) return; drag.dy = Math.max(0, e.clientY - drag.y); if (drag.dy > 4) dlg.style.transform = `translate3d(0,${drag.dy}px,0)`; });
 addEventListener('pointerup', () => endDrag(false));
 addEventListener('pointercancel', () => endDrag(true));
 dlg.addEventListener('input', e => { if (e.target.id === 'tint') { document.documentElement.style.setProperty('--tint', e.target.value); try { localStorage.setItem('tint', e.target.value); } catch {} } });
+dlg.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'capInput') { e.preventDefault(); saveCustomCapFromDialog(); }
+});
 dlg.addEventListener('click', e => {
+  const bm = e.target.closest('[data-bm]');
+  if (bm) {
+    const id = bm.dataset.bm;
+    toggleSave(id);
+    const savedNow = S.saved.includes(id);
+    dlg.querySelectorAll('[data-bm]').forEach(btn => {
+      if (btn.dataset.bm !== id) return;
+      btn.setAttribute('aria-pressed', savedNow ? 'true' : 'false');
+      btn.setAttribute('aria-label', savedNow ? 'Bỏ ghim tin' : 'Ghim tin để so sánh');
+      btn.textContent = savedNow ? '★' : '☆';
+    });
+    return;
+  }
+  if (e.target.closest('[data-cap-save]')) { saveCustomCapFromDialog(); return; }
+  if (e.target.closest('[data-cap-reset]') && S.dlgCode) {
+    delete S.customCaps[S.dlgCode];
+    save(); render(); openCfg(S.dlgCode); return;
+  }
+  const rm = e.target.closest('[data-cmp-rm]');
+  if (rm) { toggleSave(rm.dataset.cmpRm); openCompare(); return; }
+  if (e.target.closest('[data-cmp-clear]')) { S.saved = []; save(); if (S.data) render(); openCompare(); return; }
   const rb = e.target.closest('[data-range]');
   if (rb && S.dlgCode) {
     S.range = Number(rb.dataset.range) || 90;
@@ -487,7 +948,7 @@ dlg.addEventListener('click', e => {
     rb.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === rb));
     const t = S.data?.targets?.find(x => x.code === S.dlgCode);
     const box = $('#dlgChart');
-    if (box) box.innerHTML = chart((S.data?.history || {})[S.dlgCode] || [], t?.cap, S.range);
+    if (box) box.innerHTML = chart((S.data?.history || {})[S.dlgCode] || [], capOf(t), S.range);
     return;
   }
   const b = e.target.closest('[data-theme]'); if (!b) return;
@@ -527,9 +988,29 @@ addEventListener('scroll', () => {
   const b = e.target.closest('.chip'); if (!b) return;
   if (b.dataset.k === 'cond') S.cond = b.dataset.v;
   else if (b.dataset.k === 'clean') S.clean = !S.clean;
+  else if (b.dataset.k === 'source') S.source = b.dataset.v;
   else S.chip = S.chip === b.dataset.v ? 'all' : b.dataset.v;
   save(); render();
 }));
+['#dealList', '#searchList'].forEach(sel => $(sel).addEventListener('click', e => {
+  const bm = e.target.closest('[data-bm]');
+  if (bm) toggleSave(bm.dataset.bm);
+}));
+['#dealTools', '#searchTools'].forEach(sel => {
+  $(sel).addEventListener('click', e => {
+    if (e.target.closest('[data-open-cmp]')) { openCompare(); return; }
+    const csvBtn = e.target.closest('[data-csv]');
+    if (csvBtn) {
+      const kind = csvBtn.dataset.csv;
+      const rows = kind === 'deal' ? S.lastDeals : S.lastSearch;
+      if (rows.length) downloadCsv(`macbook-${kind}-${refDayIso()}.csv`, listingsToCsv(rows, { byCode: targetsByCode(), customCaps: S.customCaps }));
+    }
+  });
+  $(sel).addEventListener('change', e => {
+    if (e.target.id === 'dealSort') { S.dealSort = e.target.value; save(); render(); }
+    else if (e.target.id === 'searchSort') { S.searchSort = e.target.value; save(); renderSearch(); }
+  });
+});
 $('#cfgList').addEventListener('click', e => { const r = e.target.closest('[data-code]'); if (r) openCfg(r.dataset.code); });
 $('#q').addEventListener('input', e => { S.q = e.target.value; renderSearch(); });
 $('#openSet').addEventListener('click', openSettings);

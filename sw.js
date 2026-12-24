@@ -1,6 +1,6 @@
 /* Service Worker PWA offline cho Giá MacBook (đường dẫn tương đối cho subpath /MacbookPrice/) */
-const APP_CACHE = 'macprice-app-v2';
-const DATA_CACHE = 'macprice-data-v2';
+const APP_CACHE = 'macprice-app-v3';
+const DATA_CACHE = 'macprice-data-v3';
 const APP_ASSETS = [
   './',
   './index.html',
