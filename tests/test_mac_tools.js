@@ -208,4 +208,41 @@ const csvNeg = listingsToCsv([
 assert.ok(csvNeg.includes(',-5000000,'), 'Chênh lệch âm phải giữ nguyên là số âm, không bị prefix dấu nháy');
 assert.ok(csvNeg.includes('https://ok.vn/x'));
 
+// v2: so với mặt bằng
+{
+  const { marketMedians, marketGap, sanitizeSeen, makeSeen, diffSeen, filterAndSortListings: sortL } = ctx;
+  const mk = (id, price, o = {}) => ({ id, code: 'A', cond: 'Cũ', price, flag: '', first: '2026-12-01', last: '2026-12-20', ...o });
+  const base = [100, 110, 120, 130, 140].map((p, i) => mk('n' + i, p));
+  const med = marketMedians([...base, mk('mdm', 10, { flag: 'mdm' }), mk('moi', 999, { cond: 'Mới' })]);
+  assert.equal(marketGap(mk('x', 90), med).pct, -25, 'tin MDM và máy mới không được kéo lệch trung vị 120');
+  assert.equal(marketGap(mk('x', 120), med).pct, 0);
+  assert.equal(marketGap(mk('x', 999, { cond: 'Mới' }), med), null, 'dưới 5 tin thì không kết luận');
+  assert.equal(marketMedians(base.slice(0, 4)).size, 0);
+  assert.equal(marketMedians([...base, mk('n5', 150)]).get('A|used').med, 125);
+  assert.equal(marketGap(mk('x', 90, { cond: 'Like new 99%' }), med).pct, -25, 'like new là máy cũ');
+
+  const other = [200, 200, 200, 200, 200].map((p, i) => mk('b' + i, p, { code: 'B' }));
+  const all = [mk('la', 5, { code: 'C' }), mk('re', 96), mk('sau', 120, { code: 'B' }), ...base, ...other];
+  const order = sortL(all, { sort: 'market', medians: marketMedians(all) }).map(l => l.id);
+  assert.equal(order[0], 'sau', 'xếp theo % dưới mặt bằng, không theo giá');
+  assert.equal(order.at(-1), 'la', 'tin không đủ dữ liệu xếp cuối');
+
+  // Từ lần xem trước
+  const seen = sanitizeSeen(JSON.parse(JSON.stringify(makeSeen(base, '2026-12-10'))));
+  const now = [mk('n0', 80), mk('n1', 105), mk('n2', 150), mk('n3', 130),
+    mk('hienlai', 90), mk('moi1', 90, { first: '2026-12-10' }), mk('khonggia', 0, { first: '2026-12-15' })];
+  const d = diffSeen(now, seen);
+  assert.equal(d.drops.map(x => x.l.id).join(), 'n0,n1', 'giảm sâu nhất trước, tăng giá không tính');
+  assert.equal(d.fresh.map(l => l.id).join(), 'moi1', 'tin cũ hiện lại không phải tin mới');
+  const none = diffSeen(now, null);
+  assert.equal(none.drops.length + none.fresh.length, 0);
+  for (const bad of [null, 5, {}, { day: 'x', p: {} }, { day: '2026-12-10' }, { day: '2026-12-10', p: 3 }]) assert.equal(sanitizeSeen(bad), null);
+  assert.equal(Object.keys(sanitizeSeen({ day: '2026-12-10', p: { a: 'x', b: -1, c: 7 } })).length, 2);
+  assert.equal(Object.keys(sanitizeSeen({ day: '2026-12-10', p: { a: 'x', b: -1, c: 7 } }).p).join(), 'c');
+  const same = diffSeen(data.listings, makeSeen(data.listings, data.time.slice(0, 10)));
+  assert.equal(same.drops.length + same.fresh.length, 0, 'vừa bấm Đã xem thì không còn gì mới');
+}
+// Bộ lọc Mới/Cũ áp vào Deal và Tìm kiếm thì phải hiện ra để bỏ được
+assert.ok(/#searchChips'\)\.innerHTML = condChip\(\)/.test(html) && /dealChips'\)\.innerHTML = \[\s*condChip\(\)/.test(html));
+
 console.log(`test_mac_tools.js OK (${data.listings.length} real listings, ${realDiscounts.length} deals)`);
