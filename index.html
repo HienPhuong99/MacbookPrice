@@ -243,6 +243,7 @@ dialog.closing{transform:translate3d(0,100%,0);opacity:1;transition:transform .2
 
   <section id="v-cfg" role="tabpanel" aria-labelledby="tab-cfg">
     <div class="kpis" id="kpis"></div>
+    <div id="seenBox"></div>
     <div class="chips" id="chips" role="group" aria-label="Lọc"></div>
     <div id="cfgList"></div>
   </section>
@@ -255,6 +256,7 @@ dialog.closing{transform:translate3d(0,100%,0);opacity:1;transition:transform .2
   <section id="v-search" role="tabpanel" aria-labelledby="tab-search" hidden>
     <label class="field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="Tìm: m1 pro 16, cho tot, pin 90…" aria-label="Tìm tin MacBook" enterkeyhint="search" autocomplete="off"></label>
+    <div class="chips" id="searchChips" role="group" aria-label="Bộ lọc đang bật"></div>
     <div class="bar-tools" id="searchTools"></div>
     <div id="searchList"></div>
   </section>
@@ -403,7 +405,12 @@ function filterAndSortListings(list, opts = {}) {
     return true;
   });
 
+  const gap = l => marketGap(l, opts.medians)?.pct ?? Infinity;
   return filtered.sort((a, b) => {
+    if (sortMode === 'market') {
+      const ga = gap(a), gb = gap(b);
+      return ga === gb ? (a.price || 0) - (b.price || 0) : ga - gb;
+    }
     if (sortMode === 'discount') {
       const ca = getCap(a), cb = getCap(b);
       const ra = ca > 0 && a.price > 0 ? a.price / ca : Infinity;
@@ -421,6 +428,54 @@ function filterAndSortListings(list, opts = {}) {
     if (pd !== 0) return pd;
     return (b.last || b.first || '').localeCompare(a.last || a.first || '');
   });
+}
+const isNew = c => /mới|new|seal/i.test(c || '') && !/like\s*new|như mới|99/i.test(c || '');
+const marketKey = l => l.code + (isNew(l.cond) ? '|new' : '|used');
+// Mặt bằng = trung vị giá các tin cùng cấu hình, cùng nhóm mới/cũ, bỏ tin có cờ (MDM/lỗi). Dưới 5 tin thì không kết luận.
+function marketMedians(list) {
+  const by = new Map();
+  for (const l of Array.isArray(list) ? list : []) {
+    if (!l || !(l.price > 0) || (l.flag || '').trim()) continue;
+    const k = marketKey(l);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(l.price);
+  }
+  const out = new Map();
+  for (const [k, p] of by) {
+    if (p.length < 5) continue;
+    p.sort((a, b) => a - b);
+    const m = p.length >> 1;
+    out.set(k, { med: p.length % 2 ? p[m] : Math.round((p[m - 1] + p[m]) / 2), n: p.length });
+  }
+  return out;
+}
+function marketGap(l, medians) {
+  const m = l && l.price > 0 && medians ? medians.get(marketKey(l)) : null;
+  return m ? { pct: Math.round((l.price / m.med - 1) * 100), med: m.med, n: m.n } : null;
+}
+// Mốc "lần xem trước": { day, p: { id: giá } }. Hỏng hoặc sửa tay thì coi như chưa có mốc.
+function sanitizeSeen(raw) {
+  if (!raw || typeof raw !== 'object' || parseIsoDayUtc(raw.day) == null || !raw.p || typeof raw.p !== 'object') return null;
+  const p = Object.create(null);
+  for (const id of Object.keys(raw.p)) if (raw.p[id] > 0) p[id] = Number(raw.p[id]);
+  return { day: raw.day.slice(0, 10), p };
+}
+function makeSeen(list, day) {
+  const p = {};
+  for (const l of Array.isArray(list) ? list : []) if (l && l.id && l.price > 0) p[l.id] = l.price;
+  return { day, p };
+}
+function diffSeen(list, seen) {
+  const drops = [], fresh = [];
+  if (seen) for (const l of Array.isArray(list) ? list : []) {
+    if (!l || !l.id || !(l.price > 0)) continue;
+    const old = seen.p[l.id];
+    if (old > l.price) drops.push({ l, old });
+    // Tin tạm biến mất rồi hiện lại vẫn giữ ngày "first" cũ, nên không tính là mới
+    else if (!old && (l.first || '') >= seen.day) fresh.push(l);
+  }
+  drops.sort((a, b) => a.l.price / a.old - b.l.price / b.old);
+  return { drops, fresh };
 }
 function computeMacChartDomain(vals, cap) {
   const nums = (Array.isArray(vals) ? vals : []).filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
@@ -447,7 +502,7 @@ function computeMacChartDomain(vals, cap) {
   hi = Math.max(hi, cap + dataSpan * 0.08);
   return { lo, hi, capPos: 'in' };
 }
-function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3) {
+function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3, medians = null) {
   const arr = Array.isArray(listings) ? listings : [];
   const limit = Number.isInteger(max) && max > 0 ? max : 3;
   const ids = sanitizeSavedIds(savedIds, 20);
@@ -477,6 +532,7 @@ function buildCompareItems(listings, savedIds, byCode, customCaps, max = 3) {
       cycle: l.cycle ?? null,
       warranty: l.warranty ?? null,
       flag: l.flag || '',
+      gap: marketGap(l, medians),
       last: l.last || l.first || '',
       url: safeHttpUrl(l.url),
     });
@@ -531,14 +587,13 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const vnd = v => v == null ? '–' : v.toLocaleString('vi-VN') + ' đ';
 const tr = v => v == null ? '–' : (v / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' tr';
 const dmy = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
-const isNew = c => /mới|new|seal/i.test(c || '') && !/like\s*new|như mới|99/i.test(c || '');
 const SHEET = 'https://docs.google.com/spreadsheets/d/1A_vyHncnOD0s9aiWlJ1qBzIOuGW-ERapP0IAlg9c5-Y/edit';
 const WINDOW_DAYS = 14;
 const MAX_COMPARE = 3;
 const S = {
   data: null, cond: 'all', chip: 'all', source: 'all', clean: false, tab: 'cfg',
   q: '', range: 90, dealSort: 'discount', searchSort: 'price',
-  customCaps: Object.create(null), saved: [], offline: false, dlgCode: '', lastDeals: [], lastSearch: [],
+  customCaps: Object.create(null), saved: [], offline: false, dlgCode: '', lastDeals: [], lastSearch: [], medians: new Map(), seen: null,
 };
 try {
   const savedView = JSON.parse(localStorage.getItem('view') || '{}');
@@ -549,12 +604,13 @@ try {
     S.clean = Boolean(savedView.clean);
     if (['cfg', 'deal', 'search'].includes(savedView.tab)) S.tab = savedView.tab;
     if ([30, 90, 365].includes(Number(savedView.range))) S.range = Number(savedView.range);
-    if (['discount', 'price', 'newest'].includes(savedView.dealSort)) S.dealSort = savedView.dealSort;
-    if (['price', 'discount', 'newest'].includes(savedView.searchSort)) S.searchSort = savedView.searchSort;
+    if (['discount', 'price', 'newest', 'market'].includes(savedView.dealSort)) S.dealSort = savedView.dealSort;
+    if (['price', 'discount', 'newest', 'market'].includes(savedView.searchSort)) S.searchSort = savedView.searchSort;
     S.customCaps = sanitizeCustomCaps(savedView.customCaps);
     S.saved = sanitizeSavedIds(savedView.saved);
   }
 } catch {}
+try { S.seen = sanitizeSeen(JSON.parse(localStorage.getItem('seen') || 'null')); } catch {}
 const save = () => {
   try {
     localStorage.setItem('view', JSON.stringify({
@@ -584,12 +640,11 @@ function matchesFilter(l) {
     && (!S.clean || !(l.flag || '').trim());
 }
 // Tin còn thấy trong N ngày gần nhất (giống "Cửa sổ thống kê" của sheet)
-function active() {
-  const d = S.data;
-  if (!d) return [];
+function inWindow() {
   const since = windowSince();
-  return (d.listings || []).filter(l => matchesFilter(l) && (l.last || l.first || '') >= since);
+  return (S.data?.listings || []).filter(l => l.price > 0 && (l.last || l.first || '') >= since);
 }
+function active() { return inWindow().filter(matchesFilter); }
 function staleListings(code) {
   const d = S.data;
   if (!d) return [];
@@ -650,14 +705,21 @@ function spark(code) {
 const chg = t => t && t.d ? `<small class="${t.cls}">${t.d < 0 ? '▼' : '▲'} ${tr(Math.abs(t.d))}</small>` : '';
 const screensLabel = arr => arr && arr.length ? arr.join('", ') + '"' : '';
 const listingSub = l => [l.source, l.cond, l.screen && l.screen + '"', l.cpugpu, l.battery && 'Pin ' + l.battery + '%', l.warranty && 'BH ' + l.warranty + 'th', l.last && 'thấy ' + dmy(l.last)].filter(Boolean).map(esc).join(' · ');
+const ODD_PCT = -25; // rẻ hơn mặt bằng từng này thường là máy lỗi, khoá MDM hoặc tin mồi
+// Nhãn đặt đầu dòng phụ: cuối dòng tên máy thì điện thoại cắt mất
+const marketPill = l => {
+  const g = marketGap(l, S.medians);
+  if (!g || g.pct > -5) return '';
+  return g.pct <= ODD_PCT ? `<span class="pill warn">Rẻ bất thường −${-g.pct}%</span> ` : `<span class="pill down">−${-g.pct}% mặt bằng</span> `;
+};
 const listingRow = (l, title, opts = {}) => {
   const url = safeHttpUrl(l.url);
-  const flag = l.flag ? ` <span class="pill warn">${esc(l.flag)}</span>` : '';
+  const flag = l.flag ? `<span class="pill warn">${esc(l.flag)}</span> ` : '';
   const low = opts.low ? ` <span class="pill down">${esc(opts.low.label)}</span>` : '';
   const stale = opts.stale ? ' <span class="pill flat">có thể đã bán</span>' : '';
   const badgePrefix = opts.prefix || '';
   const cls = opts.stale ? 'row stale' : 'row';
-  const body = `<div style="min-width:0"><div class="t">${badgePrefix}${esc(title || l.code)}${low}${flag}${stale}</div><div class="s">${listingSub(l)}</div></div>
+  const body = `<div style="min-width:0"><div class="t">${badgePrefix}${esc(title || l.code)}${low}${stale}</div><div class="s">${flag}${opts.stale ? '' : marketPill(l)}${listingSub(l)}</div></div>
   <div class="r"><div class="price">${tr(l.price)}${l.list > l.price ? `<small class="flat"><s>${tr(l.list)}</s></small>` : ''}</div>${url ? '<span class="chev" aria-hidden="true">›</span>' : ''}</div>`;
   const rowEl = url ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<div class="${cls}">${body}</div>`;
   if (!l.id) return rowEl;
@@ -697,6 +759,7 @@ function buildToolsHtml(kind, count) {
   return `<div class="grp">
     <select class="sel" id="${sortId}" aria-label="Sắp xếp">
       <option value="discount"${sortKey === 'discount' ? ' selected' : ''}>Dưới trần sâu nhất</option>
+      <option value="market"${sortKey === 'market' ? ' selected' : ''}>Rẻ nhất so với mặt bằng</option>
       <option value="price"${sortKey === 'price' ? ' selected' : ''}>Giá thấp → cao</option>
       <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>Mới thấy nhất</option>
     </select>
@@ -710,6 +773,7 @@ function buildToolsHtml(kind, count) {
 function render() {
   const d = S.data;
   if (!d) return;
+  S.medians = marketMedians(inWindow());
   const acts = active(), targets = (d.targets || []).slice().sort((a, b) => a.order - b.order || a.ram - b.ram || a.ssd - b.ssd);
   const byCode = targetsByCode();
   const sources = [...new Set(acts.map(l => l.source).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
@@ -717,7 +781,7 @@ function render() {
   const per = Object.fromEntries(targets.map(t => [t.code, stats(acts.filter(l => l.code === t.code))]));
   const lows = Object.fromEntries(targets.map(t => [t.code, per[t.code] ? lowBadge(t.code, per[t.code].min) : null]));
   const deals = filterAndSortListings(acts, {
-    source: S.source, sort: S.dealSort, byCode, customCaps: S.customCaps, onlyUnderCap: true,
+    source: S.source, sort: S.dealSort, medians: S.medians, byCode, customCaps: S.customCaps, onlyUnderCap: true,
   });
   S.lastDeals = deals;
 
@@ -731,6 +795,8 @@ function render() {
     [allDealsCount, 'deal đang có'],
     [best ? tr(best.v) : '–', best ? `rẻ nhất · ${best.t.chip} ${best.t.ram}/${best.t.ssd}` : 'rẻ nhất'],
   ].map(([b, s], i) => `<div class="kpi" style="--i:${i}"><b class="num">${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+
+  renderSeen(acts);
 
   // Chip lọc: tình trạng + ẩn MDM/lỗi + dòng chip
   const chips = [...new Set(targets.map(t => t.chip))];
@@ -748,7 +814,7 @@ function render() {
       const cheapest = s && acts.filter(l => l.code === t.code).sort((a, b) => a.price - b.price)[0];
       return `<button type="button" class="row" data-code="${esc(t.code)}">
         <div style="min-width:0"><div class="t">${esc(t.ram)}GB · ${t.ssd >= 1024 ? t.ssd / 1024 + 'TB' : t.ssd + 'GB'} <span class="pill ${ok ? 'ok' : 'flat'}">${ok ? (hasCustom ? 'Dưới trần ★' : 'Dưới trần') : (cap ? 'Trần ' + tr(cap) + (hasCustom ? ' ★' : '') : 'Chưa đặt trần')}</span>${lb ? ` <span class="pill down">${esc(lb.label)}</span>` : ''}</div>
-        <div class="s">${s ? `${s.n} tin · rẻ nhất ở ${esc(cheapest.source)} · ${esc(t.need)}` : 'Chưa có tin trong ' + windowDays() + ' ngày'}</div></div>
+        <div class="s">${cheapest?.flag ? `<span class="pill warn">${esc(cheapest.flag)}</span> ` : ''}${cheapest && marketGap(cheapest, S.medians)?.pct <= ODD_PCT ? marketPill(cheapest) : ''}${s ? `${s.n} tin · rẻ nhất ở ${esc(cheapest.source)} · ${esc(t.need)}` : 'Chưa có tin trong ' + windowDays() + ' ngày'}</div></div>
         <div class="r">${spark(t.code)}<div class="price">${s ? tr(s.min) : '–'}${chg(tt)}</div><span class="chev" aria-hidden="true">›</span></div></button>`;
     }).join('');
     return `<div class="ghead"><span>${esc(g)}</span><small>${esc(screensLabel(byCode[shown.find(t => t.chip === g).code].screens))}</small></div><div class="group" style="--i:${gi + 4}">${rows}</div>`;
@@ -756,6 +822,7 @@ function render() {
 
   // Deal (chip "Ẩn MDM/lỗi" + lọc theo nguồn bán + sắp xếp + so sánh + xuất CSV)
   $('#dealChips').innerHTML = [
+    condChip(),
     `<button type="button" class="chip" data-k="clean" data-v="1" aria-pressed="${S.clean}">Ẩn MDM/lỗi</button>`,
     `<button type="button" class="chip" data-k="source" data-v="all" aria-pressed="${S.source === 'all'}">Mọi shop</button>`,
     ...sources.map(src => `<button type="button" class="chip" data-k="source" data-v="${esc(src)}" aria-pressed="${S.source === src}">${esc(src)}</button>`),
@@ -774,17 +841,34 @@ function render() {
   const baseStatus = isNaN(t) ? '' : `Cập nhật ${p2(t.getHours())}:${p2(t.getMinutes())} · ${p2(t.getDate())}/${p2(t.getMonth() + 1)}`;
   $('#status').textContent = S.offline ? (baseStatus ? `${baseStatus} · bản lưu offline` : 'Đang xem bản lưu offline') : baseStatus;
 }
+function markSeen() {
+  S.seen = makeSeen(S.data.listings, refDayIso());
+  try { localStorage.setItem('seen', JSON.stringify(S.seen)); } catch {}
+}
+function renderSeen(acts) {
+  if (!S.seen) markSeen();
+  const { drops, fresh } = diffSeen(acts, S.seen);
+  // Tin mới thì nhiều, chỉ nêu tin rẻ hơn mặt bằng từ 5%
+  const good = fresh.filter(l => marketGap(l, S.medians)?.pct <= -5).sort((a, b) => marketGap(a, S.medians).pct - marketGap(b, S.medians).pct);
+  const rows = [...drops.slice(0, 3).map(x => listingRow(x.l, x.l.code, { prefix: `<span class="pill down">▼ ${tr(x.old - x.l.price)}</span> ` })),
+    ...good.slice(0, 3).map(l => listingRow(l, l.code, { prefix: '<span class="pill ok">Mới</span> ' }))];
+  $('#seenBox').innerHTML = drops.length || fresh.length ? `<div class="ghead"><span>Từ lần xem ${esc(dmy(S.seen.day))}</span><button type="button" class="btn sm" data-seen>Đã xem</button></div>
+    <div class="sub" style="margin:0 4px 8px">${drops.length} tin giảm giá · ${fresh.length} tin mới${good.length ? `, ${good.length} tin rẻ hơn mặt bằng` : ''}</div>${rows.length ? `<div class="group">${rows.join('')}</div>` : ''}` : '';
+}
+// Lọc Mới/Cũ, Ẩn MDM chọn ở tab Cấu hình cũng áp vào Deal và Tìm kiếm: phải hiện ra và bỏ được tại chỗ
+const condChip = () => S.cond === 'all' ? '' : `<button type="button" class="chip" data-k="cond" data-v="all" aria-pressed="true" aria-label="Bỏ lọc ${S.cond === 'new' ? 'máy mới' : 'máy cũ'}">Chỉ máy ${S.cond === 'new' ? 'mới' : 'cũ'} ✕</button>`;
 function renderSearch(acts = active(), byCode = targetsByCode()) {
   const hasQuery = Boolean(normVi(S.q));
+  $('#searchChips').innerHTML = condChip() + (S.clean ? '<button type="button" class="chip" data-k="clean" data-v="1" aria-pressed="true" aria-label="Bỏ ẩn MDM/lỗi">Ẩn MDM/lỗi ✕</button>' : '');
   if (!hasQuery) {
     S.lastSearch = [];
     $('#searchTools').innerHTML = buildToolsHtml('search', 0);
     $('#searchList').innerHTML = '<div class="empty">Gõ dòng máy, RAM, nguồn bán… (có dấu hoặc không dấu) để tìm trong mọi tin đang có.</div>';
     return;
   }
-  const hit = filterAndSortListings(acts, { q: S.q, sort: S.searchSort, byCode, customCaps: S.customCaps });
+  const hit = filterAndSortListings(acts, { q: S.q, sort: S.searchSort, medians: S.medians, byCode, customCaps: S.customCaps });
   S.lastSearch = hit;
-  const sortLabel = S.searchSort === 'discount' ? 'dưới trần sâu nhất' : S.searchSort === 'newest' ? 'mới thấy nhất' : 'giá thấp → cao';
+  const sortLabel = S.searchSort === 'discount' ? 'dưới trần sâu nhất' : S.searchSort === 'newest' ? 'mới thấy nhất' : S.searchSort === 'market' ? 'rẻ nhất so với mặt bằng' : 'giá thấp → cao';
   $('#searchTools').innerHTML = buildToolsHtml('search', hit.length);
   $('#searchList').innerHTML = hit.length ? `<div class="ghead"><span>${hit.length} tin</span><small>${sortLabel}</small></div><div class="group">${hit.slice(0, 100).map(l => listingRow(l)).join('')}</div>` : '<div class="empty">Không thấy tin nào khớp.</div>';
 }
@@ -842,13 +926,14 @@ function openCfg(code) {
 }
 function openCompare() {
   const byCode = targetsByCode();
-  const items = buildCompareItems(S.data?.listings || [], S.saved, byCode, S.customCaps, MAX_COMPARE);
+  const items = buildCompareItems(S.data?.listings || [], S.saved, byCode, S.customCaps, MAX_COMPARE, S.medians);
   S.dlgCode = '';
   const clearRow = S.saved.length > 0 ? `<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn sm" data-cmp-clear>Xoá tất cả ghim (${S.saved.length})</button></div>` : '';
   const body = items.length ? `<div class="cmp-wrap"><table class="cmp-tbl">
     <tr><th>Máy</th>${items.map(it => `<td><b>${esc(it.code)}</b><div class="sub">${esc(it.source)}</div><button type="button" class="cmp-rm" data-cmp-rm="${esc(it.id)}">Bỏ ghim</button></td>`).join('')}</tr>
     <tr><th>Giá</th>${items.map(it => `<td class="num"><b>${vnd(it.price)}</b></td>`).join('')}</tr>
     <tr><th>So với trần</th>${items.map(it => `<td>${it.cap ? `<span class="pill ${it.diff <= 0 ? 'ok' : 'warn'}">${it.diff <= 0 ? `−${tr(-it.diff)} (−${it.pct}%)` : `+${tr(it.diff)}`}</span>` : '–'}</td>`).join('')}</tr>
+    <tr><th>So với mặt bằng</th>${items.map(it => `<td>${it.gap ? `<span class="pill ${it.gap.pct <= ODD_PCT ? 'warn' : it.gap.pct < 0 ? 'down' : 'flat'}">${it.gap.pct > 0 ? '+' : it.gap.pct < 0 ? '−' : ''}${Math.abs(it.gap.pct)}%</span><div class="sub">trung vị ${tr(it.gap.med)} · ${it.gap.n} tin</div>` : 'ít tin quá'}</td>`).join('')}</tr>
     <tr><th>Tình trạng</th>${items.map(it => `<td>${esc(it.cond || '–')}</td>`).join('')}</tr>
     <tr><th>Màn / GPU</th>${items.map(it => `<td>${esc([it.screen && it.screen + '"', it.cpugpu].filter(Boolean).join(' · ') || '–')}</td>`).join('')}</tr>
     <tr><th>Pin / Sạc</th>${items.map(it => `<td>${esc([it.battery != null && it.battery + '%', it.cycle != null && it.cycle + ' lần'].filter(Boolean).join(' · ') || '–')}</td>`).join('')}</tr>
@@ -984,7 +1069,7 @@ addEventListener('scroll', () => {
   lastY = y;
 }, { passive: true });
 
-['#chips', '#dealChips'].forEach(sel => $(sel).addEventListener('click', e => {
+['#chips', '#dealChips', '#searchChips'].forEach(sel => $(sel).addEventListener('click', e => {
   const b = e.target.closest('.chip'); if (!b) return;
   if (b.dataset.k === 'cond') S.cond = b.dataset.v;
   else if (b.dataset.k === 'clean') S.clean = !S.clean;
@@ -992,7 +1077,8 @@ addEventListener('scroll', () => {
   else S.chip = S.chip === b.dataset.v ? 'all' : b.dataset.v;
   save(); render();
 }));
-['#dealList', '#searchList'].forEach(sel => $(sel).addEventListener('click', e => {
+['#dealList', '#searchList', '#seenBox'].forEach(sel => $(sel).addEventListener('click', e => {
+  if (e.target.closest('[data-seen]')) { markSeen(); render(); return; }
   const bm = e.target.closest('[data-bm]');
   if (bm) toggleSave(bm.dataset.bm);
 }));
